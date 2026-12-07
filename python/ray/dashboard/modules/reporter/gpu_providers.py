@@ -30,6 +30,10 @@ except ImportError:
     from typing_extensions import NotRequired
 
 from ray._common.utils import env_bool, env_integer
+from ray.dashboard.modules.reporter.gpu_event_watcher import (
+    GpuXidEventCount,
+    NvidiaXidWatcher,
+)
 from ray.util.debug import log_once
 
 logger = logging.getLogger(__name__)
@@ -51,6 +55,8 @@ RAY_DASHBOARD_GPU_HEALTH_POLL_EVERY_N_REPORTS = (
     "RAY_DASHBOARD_GPU_HEALTH_POLL_EVERY_N_REPORTS"
 )
 _DEFAULT_GPU_HEALTH_POLL_EVERY_N_REPORTS = 6
+# Set to 0 to stop the reporter agent from watching NVIDIA GPUs for Xid errors.
+RAY_DASHBOARD_ENABLE_GPU_XID_WATCHER = "RAY_DASHBOARD_ENABLE_GPU_XID_WATCHER"
 # NVML clock event reason bits, by the name of the pynvml constant, and the
 # name each one is reported under.
 _NVML_CLOCK_EVENT_REASONS = (
@@ -905,6 +911,7 @@ class GpuMetricProvider:
             [NvidiaGpuProvider(), AmdGpuProvider()] if enable_metric_report else []
         )
         self._initialized = False
+        self._xid_watcher: Optional[NvidiaXidWatcher] = None
 
     def initialize(self) -> bool:
         """Initialize the GPU metric provider by detecting available GPU providers."""
@@ -928,9 +935,38 @@ class GpuMetricProvider:
                     self._enable_metric_report = False
         else:
             logger.info(f"Using GPU Provider: {type(self._provider).__name__}")
+            self._start_xid_watcher()
 
         self._initialized = True
         return self._provider is not None
+
+    def _start_xid_watcher(self) -> None:
+        """Start watching for Xid errors if the node has NVIDIA GPUs."""
+        if not isinstance(self._provider, NvidiaGpuProvider):
+            return
+        if not env_bool(RAY_DASHBOARD_ENABLE_GPU_XID_WATCHER, True):
+            return
+        try:
+            xid_watcher = NvidiaXidWatcher(
+                skip_device_name_patterns=_UNSAFE_PROCESS_UTIL_NAME_PATTERNS
+            )
+            if xid_watcher.start():
+                self._xid_watcher = xid_watcher
+        except Exception as e:
+            # GPU usage is still reported without the watcher.
+            logger.info(f"Failed to start the GPU Xid watcher: {e}")
+
+    def get_gpu_xid_event_counts(self) -> List[GpuXidEventCount]:
+        """Get how often each GPU reported each Xid since the agent started."""
+        if self._xid_watcher is None:
+            return []
+        return self._xid_watcher.get_event_counts()
+
+    def shutdown(self) -> None:
+        """Stop the background work of the GPU metric provider."""
+        if self._xid_watcher is not None:
+            self._xid_watcher.stop()
+            self._xid_watcher = None
 
     def _detect_gpu_provider(self) -> Optional[GpuProvider]:
         """Detect and return the first available GPU provider."""

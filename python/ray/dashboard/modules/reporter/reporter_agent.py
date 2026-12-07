@@ -68,6 +68,7 @@ from ray.dashboard.consts import (
     GPU_REMAPPED_ROWS_TAG_KEYS,
     GPU_RETIRED_PAGES_TAG_KEYS,
     GPU_TAG_KEYS,
+    GPU_XID_TAG_KEYS,
     NODE_TAG_KEYS,
     NPU_TAG_KEYS,
     TPU_TAG_KEYS,
@@ -325,6 +326,23 @@ METRICS_GAUGES = {
         "clears",
         "count",
         GPU_CLOCK_EVENT_REASON_TAG_KEYS,
+    ),
+    # Xid errors are reports of GPU faults from the NVIDIA driver. The agent
+    # counts the ones that it sees, so the counts start again from zero when
+    # the agent restarts.
+    "node_gpu_xid_events": Gauge(
+        "node_gpu_xid_events",
+        "Xid errors that the NVIDIA driver reported for the GPU since the "
+        "dashboard agent of the node started. Xid is the number of the error.",
+        "count",
+        GPU_XID_TAG_KEYS,
+    ),
+    "node_gpu_last_xid_timestamp_seconds": Gauge(
+        "node_gpu_last_xid_timestamp_seconds",
+        "Unix time of the latest Xid error with this Xid number that the "
+        "NVIDIA driver reported for the GPU",
+        "seconds",
+        GPU_XID_TAG_KEYS,
     ),
     # Ascend NPU metrics
     "node_npus_available": Gauge(
@@ -1495,6 +1513,7 @@ class ReporterAgent(
             "disk_io": disk_stats,
             "disk_io_speed": disk_speed_stats,
             "gpus": gpus,
+            "gpu_xid_events": self._gpu_metric_provider.get_gpu_xid_event_counts(),
             "npus": npus,
             "tpus": self._get_tpu_usage(),
             "network": network_stats,
@@ -2161,6 +2180,32 @@ class ReporterAgent(
         records_reported.extend(
             self._generate_reseted_gpu_health_records(gpu_health_records)
         )
+
+        # -- GPU Xid errors per node --
+        # These don't come with the GPUs above, because a GPU that reported a
+        # fatal Xid might not answer the queries for its usage anymore.
+        for xid_event in stats.get("gpu_xid_events", []):
+            xid_tags = {
+                **node_tags,
+                "GpuIndex": str(xid_event["index"]),
+                "GpuDeviceName": xid_event["name"],
+                "GpuUuid": xid_event["uuid"],
+                "Xid": str(xid_event["xid"]),
+            }
+            records_reported.append(
+                Record(
+                    gauge=METRICS_GAUGES["node_gpu_xid_events"],
+                    value=xid_event["count"],
+                    tags=xid_tags,
+                )
+            )
+            records_reported.append(
+                Record(
+                    gauge=METRICS_GAUGES["node_gpu_last_xid_timestamp_seconds"],
+                    value=int(xid_event["last_timestamp_s"]),
+                    tags=xid_tags,
+                )
+            )
 
         # -- Ascend NPU per node --
         for npu in stats.get("npus", []):
