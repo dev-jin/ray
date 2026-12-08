@@ -916,9 +916,12 @@ class AmdGpuProvider(GpuProvider):
 class GpuMetricProvider:
     """Provider class for GPU metrics collection."""
 
-    def __init__(self, enable_metric_report: bool = True):
+    def __init__(
+        self, enable_metric_report: bool = True, node_ip: Optional[str] = None
+    ):
         self._provider: Optional[GpuProvider] = None
         self._enable_metric_report = enable_metric_report
+        self._node_ip = node_ip
         self._providers = (
             [NvidiaGpuProvider(), AmdGpuProvider()] if enable_metric_report else []
         )
@@ -960,7 +963,8 @@ class GpuMetricProvider:
             return
         try:
             xid_watcher = NvidiaXidWatcher(
-                skip_device_name_patterns=_UNSAFE_PROCESS_UTIL_NAME_PATTERNS
+                skip_device_name_patterns=_UNSAFE_PROCESS_UTIL_NAME_PATTERNS,
+                node_ip=self._node_ip,
             )
             if xid_watcher.start():
                 self._xid_watcher = xid_watcher
