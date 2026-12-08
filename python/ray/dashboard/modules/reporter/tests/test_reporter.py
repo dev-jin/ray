@@ -1187,7 +1187,8 @@ def test_report_stats_without_gpu_xid_events(tmp_path, with_key):
 def _gpu_health_statuses(agent: ReporterAgent, stats: dict) -> dict:
     """Report the stats and return the status of each GPU, by its index.
 
-    Checks that each GPU has one series per status, of which one is 1.
+    Checks that each GPU has one series per status, of which at most one is
+    1. The status of a GPU whose series are all 0 is None.
     """
     values = defaultdict(dict)
     for record in agent._to_records(stats, {}):
@@ -1202,8 +1203,10 @@ def _gpu_health_statuses(agent: ReporterAgent, stats: dict) -> dict:
     current_statuses = {}
     for gpu_index, statuses in values.items():
         assert set(statuses) == {"ok", "degraded", "failed"}
-        assert sorted(statuses.values()) == [0, 0, 1]
-        current_statuses[gpu_index] = max(statuses, key=statuses.get)
+        assert sorted(statuses.values()) in ([0, 0, 0], [0, 0, 1])
+        current_statuses[gpu_index] = (
+            max(statuses, key=statuses.get) if any(statuses.values()) else None
+        )
     return current_statuses
 
 
@@ -1239,15 +1242,19 @@ def test_report_stats_gpu_health_status(tmp_path):
         _make_gpu_xid_event(5, 79, now_s - 3600),
         # GPU 6 fell off the bus and no longer answers the queries for its usage.
         _make_gpu_xid_event(6, 79, now_s),
+        # So did GPU 7, long enough ago that the Xid error no longer counts.
+        _make_gpu_xid_event(7, 79, now_s - 3600),
     ]
 
     assert _gpu_health_statuses(agent, stats) == {
         "0": "ok",
         "1": "degraded",
         "2": "failed",
-        "3": "ok",
+        # Without health values, nothing shows that a GPU is ok.
+        "3": None,
         "5": "ok",
         "6": "failed",
+        "7": None,
     }
 
 
@@ -1269,7 +1276,10 @@ def test_report_stats_gpu_health_status_with_configured_fatal_xids(
     monkeypatch.setenv("RAY_DASHBOARD_GPU_FATAL_XIDS", "119")
     agent = _make_reporter_agent(tmp_path)
     stats = copy.deepcopy(STATS_TEMPLATE)
-    stats["gpus"] = [_make_gpu_stats(0), _make_gpu_stats(1)]
+    stats["gpus"] = [
+        _make_gpu_stats(0, {"ecc_uncorrected_volatile": 0}),
+        _make_gpu_stats(1, {"ecc_uncorrected_volatile": 0}),
+    ]
     now_s = time.time()
     stats["gpu_xid_events"] = [
         _make_gpu_xid_event(0, 79, now_s),

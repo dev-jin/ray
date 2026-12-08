@@ -42,7 +42,7 @@ Ray summarizes these metrics for each GPU in `ray_node_gpu_health_status`. The s
 - `degraded`: The GPU isn't `failed`, and it counted an uncorrected ECC error since the driver loaded, it has a page retirement or a row remapping that is pending, or it runs at reduced clocks for one of the reasons `hw_slowdown`, `sw_thermal_slowdown`, `hw_thermal_slowdown`, or `hw_power_brake_slowdown`.
 - `ok`: None of the above.
 
-A GPU has a status once it reports a health metric or an Xid error. The status is a summary for dashboards and alerts. Ray doesn't act on it, and tasks and actors still run on a GPU that is `degraded` or `failed`. For example alerts, see {ref}`Alerting on GPU hardware health <gpu-health-alerts>`.
+A GPU has a status once it reports a health metric or an Xid error. A GPU that reports no health metrics is `failed` after one of the Xid errors above, and all three of its series are `0` otherwise, because nothing shows that the GPU is `ok`. This is the case of a GPU that fell off the bus more than 10 minutes ago and no longer answers queries. The status is a summary for dashboards and alerts. Ray doesn't act on it, and tasks and actors still run on a GPU that is `degraded` or `failed`. For example alerts, see {ref}`Alerting on GPU hardware health <gpu-health-alerts>`.
 :::
 
 (ascend-npu-monitoring)=
@@ -248,7 +248,7 @@ All node-level NPU metrics have the following Ray labels. Prometheus normally ad
   - The Unix time of the latest Xid error with this `Xid` number that the NVIDIA driver reported for the GPU.
 * - `ray_node_gpu_health_status`
   - `instance`, `GpuDeviceName`, `GpuIndex`, `GpuUuid`, `Status`
-  - `1` for the current health status of the GPU, and `0` for the other statuses. `Status` is `ok`, `degraded`, or `failed`.
+  - `1` for the current health status of the GPU, and `0` for the other statuses. `Status` is `ok`, `degraded`, or `failed`. All three are `0` for a GPU whose status isn't known.
 * - `ray_tpu_tensorcore_utilization`
   - `instance`, `TpuIndex`, `TpuDeviceName`, `TpuType`, `TpuTopology`
   - The TensorCore utilization percentage per TPU device (0.\.100). Exported on Google Cloud TPU nodes when the GKE TPU device plugin metric server is active. See {ref}`What the KubeRay TPU webhook configures <kuberay-tpu-webhook-config>`.
