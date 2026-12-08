@@ -368,3 +368,51 @@ Refer to the documentation of these tools for how to query and visualize the met
 :class: tip
 If you need to write Prometheus queries manually, check out the Prometheus queries in Ray-provided Grafana dashboard JSON at `/tmp/ray/session_latest/metrics/grafana/dashboards/default_grafana_dashboard.json` for inspiration.
 ```
+
+(gpu-health-alerts)=
+
+## Alerting on GPU hardware health
+Ray reports the hardware health of NVIDIA GPUs, such as Xid errors, ECC memory errors, and throttling, in the `ray_node_gpu_*` metrics that {ref}`System Metrics <system-metrics>` lists. The following [Prometheus alerting rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/) are examples to adapt to your cluster.
+
+```yaml
+groups:
+- name: ray-gpu-health
+  rules:
+  # A GPU reported an Xid error in the last 10 minutes that marks it as failed.
+  - alert: RayGpuFatalXid
+    expr: |
+      time() - max by (instance, GpuIndex, GpuUuid, Xid) (
+        ray_node_gpu_last_xid_timestamp_seconds{Xid=~"48|64|79|95"}
+      ) < 600
+    labels:
+      severity: critical
+    annotations:
+      summary: "GPU {{ $labels.GpuIndex }} on {{ $labels.instance }} reported Xid {{ $labels.Xid }}"
+  # The lifetime count of uncorrected ECC errors of a GPU increased.
+  - alert: RayGpuUncorrectedEccErrors
+    expr: |
+      delta(ray_node_gpu_ecc_errors{ErrorType="uncorrected", Counter="aggregate"}[15m]) > 0
+    labels:
+      severity: warning
+    annotations:
+      summary: "GPU {{ $labels.GpuIndex }} on {{ $labels.instance }} has new uncorrected ECC errors"
+  # A GPU has run at reduced clocks for 15 minutes because of its temperature
+  # or a hardware slowdown.
+  - alert: RayGpuThrottled
+    expr: |
+      max by (instance, GpuIndex, GpuUuid, Reason) (
+        ray_node_gpu_clock_event_reason{Reason=~"hw_slowdown|sw_thermal_slowdown|hw_thermal_slowdown|hw_power_brake_slowdown"}
+      ) == 1
+    for: 15m
+    labels:
+      severity: warning
+    annotations:
+      summary: "GPU {{ $labels.GpuIndex }} on {{ $labels.instance }} is throttled: {{ $labels.Reason }}"
+```
+
+Keep the following in mind when you write rules for these metrics:
+
+- The Xid numbers in `RayGpuFatalXid` are the ones that set `ray_node_gpu_health_status` to `failed` by default. If you change them with `RAY_DASHBOARD_GPU_FATAL_XIDS`, change the rule too.
+- Ray exports the error counts as gauges that hold the GPU's own counts, so use `delta` on them, not `rate` or `increase`.
+- The Xid counts restart from `0` when the dashboard agent of a node restarts. The timestamp of the latest Xid error doesn't depend on the counts, which is why `RayGpuFatalXid` uses it.
+- To alert on the summary that Ray computes, use `ray_node_gpu_health_status{Status="failed"} == 1` or `ray_node_gpu_health_status{Status="degraded"} == 1`.

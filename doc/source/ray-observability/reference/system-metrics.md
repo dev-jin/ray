@@ -35,6 +35,14 @@ The GPU keeps each count itself, and a count can reset, for example when the dri
 Ray refreshes these metrics once every 6 reports, which is every 30 seconds by default. To change the number of reports, set `RAY_DASHBOARD_GPU_HEALTH_POLL_EVERY_N_REPORTS`. To turn the metrics off, set `RAY_DASHBOARD_ENABLE_GPU_HEALTH_METRICS=0`. Set these variables in the environment of the Ray node before `ray start`.
 
 Ray also reports the Xid errors of NVIDIA GPUs, in `ray_node_gpu_xid_events` and `ray_node_gpu_last_xid_timestamp_seconds`. An Xid error is an error report from the NVIDIA driver, and its number identifies the kind of error. See the [NVIDIA Xid documentation](https://docs.nvidia.com/deploy/xid-errors/) for what each number means. NVML delivers an Xid error only to a program that is listening when the error happens, so the dashboard agent of each node listens for them and counts the ones that it sees. The counts start from `0` when the agent starts, and they don't include errors from before that. A series appears with the first error that has its `Xid` number. Ray keeps reporting the Xid errors of a GPU that it can no longer read the other metrics of. To turn the Xid metrics off, set `RAY_DASHBOARD_ENABLE_GPU_XID_WATCHER=0` in the environment of the Ray node before `ray start`.
+
+Ray summarizes these metrics for each GPU in `ray_node_gpu_health_status`. The status of a GPU is one of the following:
+
+- `failed`: The GPU failed to remap a memory row, or it reported one of the Xid errors 48 (double-bit ECC error), 64 (failure to record a page retirement or a row remapping), 79 (the GPU has fallen off the bus), or 95 (uncontained ECC error) in the last 10 minutes. To use other Xid numbers, set `RAY_DASHBOARD_GPU_FATAL_XIDS` to a comma-separated list, for example `48,64,79,95,119`, in the environment of the Ray node before `ray start`.
+- `degraded`: The GPU isn't `failed`, and it counted an uncorrected ECC error since the driver loaded, it has a page retirement or a row remapping that is pending, or it runs at reduced clocks for one of the reasons `hw_slowdown`, `sw_thermal_slowdown`, `hw_thermal_slowdown`, or `hw_power_brake_slowdown`.
+- `ok`: None of the above.
+
+A GPU has a status once it reports a health metric or an Xid error. The status is a summary for dashboards and alerts. Ray doesn't act on it, and tasks and actors still run on a GPU that is `degraded` or `failed`. For example alerts, see {ref}`Alerting on GPU hardware health <gpu-health-alerts>`.
 :::
 
 (ascend-npu-monitoring)=
@@ -238,6 +246,9 @@ All node-level NPU metrics have the following Ray labels. Prometheus normally ad
 * - `ray_node_gpu_last_xid_timestamp_seconds`
   - `instance`, `GpuDeviceName`, `GpuIndex`, `GpuUuid`, `Xid`
   - The Unix time of the latest Xid error with this `Xid` number that the NVIDIA driver reported for the GPU.
+* - `ray_node_gpu_health_status`
+  - `instance`, `GpuDeviceName`, `GpuIndex`, `GpuUuid`, `Status`
+  - `1` for the current health status of the GPU, and `0` for the other statuses. `Status` is `ok`, `degraded`, or `failed`.
 * - `ray_tpu_tensorcore_utilization`
   - `instance`, `TpuIndex`, `TpuDeviceName`, `TpuType`, `TpuTopology`
   - The TensorCore utilization percentage per TPU device (0.\.100). Exported on Google Cloud TPU nodes when the GKE TPU device plugin metric server is active. See {ref}`What the KubeRay TPU webhook configures <kuberay-tpu-webhook-config>`.

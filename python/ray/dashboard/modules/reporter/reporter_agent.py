@@ -5,6 +5,7 @@ import logging
 import os
 import socket
 import sys
+import time
 import traceback
 from collections import defaultdict, namedtuple
 from concurrent.futures import ThreadPoolExecutor
@@ -65,6 +66,7 @@ from ray.dashboard.consts import (
     GCS_RPC_TIMEOUT_SECONDS,
     GPU_CLOCK_EVENT_REASON_TAG_KEYS,
     GPU_ECC_ERRORS_TAG_KEYS,
+    GPU_HEALTH_STATUS_TAG_KEYS,
     GPU_REMAPPED_ROWS_TAG_KEYS,
     GPU_RETIRED_PAGES_TAG_KEYS,
     GPU_TAG_KEYS,
@@ -72,6 +74,11 @@ from ray.dashboard.consts import (
     NODE_TAG_KEYS,
     NPU_TAG_KEYS,
     TPU_TAG_KEYS,
+)
+from ray.dashboard.modules.reporter.gpu_health_status import (
+    GPU_HEALTH_STATUSES,
+    get_gpu_fatal_xids,
+    get_gpu_health_status,
 )
 from ray.dashboard.modules.reporter.gpu_profile_manager import GpuProfilingManager
 from ray.dashboard.modules.reporter.gpu_providers import (
@@ -343,6 +350,13 @@ METRICS_GAUGES = {
         "NVIDIA driver reported for the GPU",
         "seconds",
         GPU_XID_TAG_KEYS,
+    ),
+    "node_gpu_health_status": Gauge(
+        "node_gpu_health_status",
+        "1 for the current health Status of the GPU, which is ok, degraded or "
+        "failed, and 0 for the other two",
+        "count",
+        GPU_HEALTH_STATUS_TAG_KEYS,
     ),
     # Ascend NPU metrics
     "node_npus_available": Gauge(
@@ -691,6 +705,7 @@ class ReporterAgent(
         self._latest_gpu_clock_event_reason_series: Dict[
             Tuple[Tuple[str, str], ...], Dict[str, str]
         ] = {}
+        self._gpu_fatal_xids = get_gpu_fatal_xids()
         self._latest_npu_worker_proc_names = set()
         self._network_stats_hist = [(0, (0.0, 0.0))]  # time, (sent, recv)
         self._disk_io_stats_hist = [
@@ -1819,6 +1834,49 @@ class ReporterAgent(
         self._latest_gpu_clock_event_reason_series = clock_event_reason_series
         return records
 
+    def _generate_gpu_health_status_records(
+        self,
+        gpu_health_by_uuid: Dict[str, Tuple[Dict[str, str], Optional[dict]]],
+        gpu_xid_events: List[dict],
+    ) -> List[Record]:
+        """Return the Records of the health status of each GPU.
+
+        A GPU has a status if it reported health values or an Xid error.
+        Each such GPU gets one Record per status, with the value 1 for its
+        current status and 0 for the others.
+
+        Args:
+            gpu_health_by_uuid: The tags that identify each GPU, and the
+                health values that it reported if any, by the UUID of the GPU.
+            gpu_xid_events: How often each GPU reported each Xid error.
+
+        Returns:
+            A list of Record instances of the health status metric.
+        """
+        gauge = METRICS_GAUGES["node_gpu_health_status"]
+        now_s = time.time()
+        records = []
+        for gpu_uuid, (gpu_tags, gpu_health) in gpu_health_by_uuid.items():
+            xid_events = [
+                xid_event
+                for xid_event in gpu_xid_events
+                if xid_event["uuid"] == gpu_uuid
+            ]
+            if not gpu_health and not xid_events:
+                continue
+            current_status = get_gpu_health_status(
+                gpu_health, xid_events, now_s, fatal_xids=self._gpu_fatal_xids
+            )
+            for status in GPU_HEALTH_STATUSES:
+                records.append(
+                    Record(
+                        gauge=gauge,
+                        value=int(status == current_status),
+                        tags={**gpu_tags, "Status": status},
+                    )
+                )
+        return records
+
     def _generate_reseted_gpu_stats_record(self, component_name: str) -> List[Record]:
         """Return a list of Record that will reset
         the GPU metrics of a given component name.
@@ -2108,6 +2166,8 @@ class ReporterAgent(
         gpus = stats["gpus"]
         gpus_available = len(gpus)
         gpu_health_records = []
+        # The tags and the health values of each GPU, by its UUID.
+        gpu_health_by_uuid: Dict[str, Tuple[Dict[str, str], Optional[dict]]] = {}
 
         if gpus_available:
             for gpu in gpus:
@@ -2181,6 +2241,8 @@ class ReporterAgent(
                         gpu_health_records.extend(
                             self._generate_gpu_health_records(gpu_health, gpu_tags)
                         )
+                    if gpu_uuid:
+                        gpu_health_by_uuid[gpu_uuid] = (gpu_tags, gpu_health)
                     records_reported.extend(gpu_records_to_add)
 
         records_reported.extend(gpu_health_records)
@@ -2191,14 +2253,16 @@ class ReporterAgent(
         # -- GPU Xid errors per node --
         # These don't come with the GPUs above, because a GPU that reported a
         # fatal Xid might not answer the queries for its usage anymore.
-        for xid_event in stats.get("gpu_xid_events", []):
-            xid_tags = {
+        gpu_xid_events = stats.get("gpu_xid_events", [])
+        for xid_event in gpu_xid_events:
+            gpu_tags = {
                 **node_tags,
                 "GpuIndex": str(xid_event["index"]),
                 "GpuDeviceName": xid_event["name"],
                 "GpuUuid": xid_event["uuid"],
-                "Xid": str(xid_event["xid"]),
             }
+            xid_tags = {**gpu_tags, "Xid": str(xid_event["xid"])}
+            gpu_health_by_uuid.setdefault(xid_event["uuid"], (gpu_tags, None))
             records_reported.append(
                 Record(
                     gauge=METRICS_GAUGES["node_gpu_xid_events"],
@@ -2213,6 +2277,10 @@ class ReporterAgent(
                     tags=xid_tags,
                 )
             )
+
+        records_reported.extend(
+            self._generate_gpu_health_status_records(gpu_health_by_uuid, gpu_xid_events)
+        )
 
         # -- Ascend NPU per node --
         for npu in stats.get("npus", []):

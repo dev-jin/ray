@@ -703,6 +703,66 @@ NODE_HARDWARE_UTILIZATION_PANELS = [
         stack=False,
     ),
     Panel(
+        id=73,
+        title="Node GPU Xid Errors",
+        description="Xid errors that the NVIDIA driver reported for each GPU since the dashboard agent of the node started. An Xid error is a report of a GPU fault, and its number identifies the kind of fault. Supported on NVIDIA GPUs.",
+        unit="short",
+        targets=[
+            Target(
+                expr='sum(ray_node_gpu_xid_events{{instance=~"$Instance", RayNodeType=~"$RayNodeType", {global_filters}}}) by (instance, RayNodeType, GpuIndex, GpuDeviceName, Xid)',
+                legend="Xid {{Xid}}: {{instance}} ({{RayNodeType}}), gpu.{{GpuIndex}}, {{GpuDeviceName}}",
+            ),
+        ],
+        fill=0,
+        stack=False,
+    ),
+    Panel(
+        id=74,
+        title="Node GPU Uncorrected ECC Errors",
+        description="Uncorrected ECC memory errors that each GPU counted. The volatile count restarts when the driver reloads, and the aggregate count covers the lifetime of the GPU. Supported on NVIDIA GPUs with ECC memory.",
+        unit="short",
+        targets=[
+            Target(
+                expr='sum(ray_node_gpu_ecc_errors{{ErrorType="uncorrected", instance=~"$Instance", RayNodeType=~"$RayNodeType", {global_filters}}}) by (instance, RayNodeType, GpuIndex, GpuDeviceName, Counter)',
+                legend="Uncorrected ECC ({{Counter}}): {{instance}} ({{RayNodeType}}), gpu.{{GpuIndex}}, {{GpuDeviceName}}",
+            ),
+        ],
+        fill=0,
+        stack=False,
+    ),
+    Panel(
+        id=75,
+        title="Node GPU Pending Page Retirements and Row Remappings",
+        description="1 while a GPU has memory pages that it retires at the next reboot, or memory rows that it remaps at the next GPU reset. Supported on NVIDIA GPUs.",
+        unit="short",
+        targets=[
+            Target(
+                expr='sum(ray_node_gpu_retired_pages_pending{{instance=~"$Instance", RayNodeType=~"$RayNodeType", {global_filters}}}) by (instance, RayNodeType, GpuIndex, GpuDeviceName)',
+                legend="Page retirement pending: {{instance}} ({{RayNodeType}}), gpu.{{GpuIndex}}, {{GpuDeviceName}}",
+            ),
+            Target(
+                expr='sum(ray_node_gpu_remapped_rows_pending{{instance=~"$Instance", RayNodeType=~"$RayNodeType", {global_filters}}}) by (instance, RayNodeType, GpuIndex, GpuDeviceName)',
+                legend="Row remapping pending: {{instance}} ({{RayNodeType}}), gpu.{{GpuIndex}}, {{GpuDeviceName}}",
+            ),
+        ],
+        fill=0,
+        stack=False,
+    ),
+    Panel(
+        id=76,
+        title="Node GPU Throttling",
+        description="1 while a GPU runs at reduced clocks, by the reason that NVML reports, such as a power cap or a thermal slowdown. Idle GPUs aren't shown. Supported on NVIDIA GPUs.",
+        unit="short",
+        targets=[
+            Target(
+                expr='sum(ray_node_gpu_clock_event_reason{{Reason!="gpu_idle", instance=~"$Instance", RayNodeType=~"$RayNodeType", {global_filters}}}) by (instance, RayNodeType, GpuIndex, GpuDeviceName, Reason)',
+                legend="{{Reason}}: {{instance}} ({{RayNodeType}}), gpu.{{GpuIndex}}, {{GpuDeviceName}}",
+            ),
+        ],
+        fill=0,
+        stack=False,
+    ),
+    Panel(
         id=67,
         title="Node NPU AI Core Utilization",
         description="Ascend NPU AI Core utilization for each device on a node.",

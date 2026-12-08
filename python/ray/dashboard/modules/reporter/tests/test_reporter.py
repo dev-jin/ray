@@ -36,7 +36,7 @@ from ray._private.test_utils import (
     wait_until_server_available,
 )
 from ray.core.generated.metrics_pb2 import Metric
-from ray.dashboard.consts import GPU_XID_TAG_KEYS
+from ray.dashboard.consts import GPU_HEALTH_STATUS_TAG_KEYS, GPU_XID_TAG_KEYS
 from ray.dashboard.modules.reporter.reporter_agent import (
     METRICS_GAUGES,
     ReporterAgent,
@@ -1014,6 +1014,8 @@ def _gpu_health_records(agent: ReporterAgent, gpus: list) -> dict:
         if name.startswith("node_gpu_") and name not in (
             "node_gpu_power_milliwatts",
             "node_gpu_temperature_celsius",
+            # The status has its own tests below.
+            "node_gpu_health_status",
         ):
             assert record.tags["GpuDeviceName"] == "NVIDIA A100"
             assert record.tags["GpuUuid"] == f"GPU-{record.tags['GpuIndex']}"
@@ -1180,6 +1182,101 @@ def test_report_stats_without_gpu_xid_events(tmp_path, with_key):
         stats["gpu_xid_events"] = []
 
     assert _gpu_xid_records(agent, stats) == {}
+
+
+def _gpu_health_statuses(agent: ReporterAgent, stats: dict) -> dict:
+    """Report the stats and return the status of each GPU, by its index.
+
+    Checks that each GPU has one series per status, of which one is 1.
+    """
+    values = defaultdict(dict)
+    for record in agent._to_records(stats, {}):
+        if record.gauge.name == "node_gpu_health_status":
+            assert record.tags["GpuDeviceName"] == "NVIDIA A100"
+            assert record.tags["GpuUuid"] == f"GPU-{record.tags['GpuIndex']}"
+            assert record.tags["ip"] == STATS_TEMPLATE["ip"]
+            assert set(record.tags) <= set(GPU_HEALTH_STATUS_TAG_KEYS)
+            statuses = values[record.tags["GpuIndex"]]
+            assert record.tags["Status"] not in statuses
+            statuses[record.tags["Status"]] = record.value
+    current_statuses = {}
+    for gpu_index, statuses in values.items():
+        assert set(statuses) == {"ok", "degraded", "failed"}
+        assert sorted(statuses.values()) == [0, 0, 1]
+        current_statuses[gpu_index] = max(statuses, key=statuses.get)
+    return current_statuses
+
+
+def _make_gpu_xid_event(index: int, xid: int, last_timestamp_s: float) -> dict:
+    return {
+        "index": index,
+        "name": "NVIDIA A100",
+        "uuid": f"GPU-{index}",
+        "xid": xid,
+        "count": 1,
+        "last_timestamp_s": last_timestamp_s,
+    }
+
+
+def test_report_stats_gpu_health_status(tmp_path):
+    """Test the status of GPUs with health values, Xid errors, both or neither."""
+    agent = _make_reporter_agent(tmp_path)
+    stats = copy.deepcopy(STATS_TEMPLATE)
+    stats["gpus"] = [
+        _make_gpu_stats(0, {"ecc_uncorrected_volatile": 0}),
+        _make_gpu_stats(1, {"remapped_rows_pending": True}),
+        _make_gpu_stats(2, {"remapped_rows_failure": True}),
+        # GPU 3 reports no health values, and an Xid error of an application.
+        _make_gpu_stats(3),
+        # GPU 4 reports neither, so it has no status.
+        _make_gpu_stats(4),
+        _make_gpu_stats(5, {"ecc_uncorrected_volatile": 0}),
+    ]
+    now_s = time.time()
+    stats["gpu_xid_events"] = [
+        _make_gpu_xid_event(3, 31, now_s),
+        # The fatal Xid error of GPU 5 is too old to count.
+        _make_gpu_xid_event(5, 79, now_s - 3600),
+        # GPU 6 fell off the bus and no longer answers the queries for its usage.
+        _make_gpu_xid_event(6, 79, now_s),
+    ]
+
+    assert _gpu_health_statuses(agent, stats) == {
+        "0": "ok",
+        "1": "degraded",
+        "2": "failed",
+        "3": "ok",
+        "5": "ok",
+        "6": "failed",
+    }
+
+
+def test_report_stats_gpu_health_status_follows_the_health_values(tmp_path):
+    """Test that a status that no longer holds returns to 0."""
+    agent = _make_reporter_agent(tmp_path)
+    stats = copy.deepcopy(STATS_TEMPLATE)
+
+    stats["gpus"] = [_make_gpu_stats(0, {"clock_event_reasons": ["hw_slowdown"]})]
+    assert _gpu_health_statuses(agent, stats) == {"0": "degraded"}
+
+    stats["gpus"] = [_make_gpu_stats(0, {"clock_event_reasons": []})]
+    assert _gpu_health_statuses(agent, stats) == {"0": "ok"}
+
+
+def test_report_stats_gpu_health_status_with_configured_fatal_xids(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("RAY_DASHBOARD_GPU_FATAL_XIDS", "119")
+    agent = _make_reporter_agent(tmp_path)
+    stats = copy.deepcopy(STATS_TEMPLATE)
+    stats["gpus"] = [_make_gpu_stats(0), _make_gpu_stats(1)]
+    now_s = time.time()
+    stats["gpu_xid_events"] = [
+        _make_gpu_xid_event(0, 79, now_s),
+        _make_gpu_xid_event(1, 119, now_s),
+    ]
+
+    assert _gpu_health_statuses(agent, stats) == {"0": "ok", "1": "failed"}
 
 
 def test_get_tpu_usage(tmp_path):
