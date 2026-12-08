@@ -76,6 +76,7 @@ from ray.dashboard.consts import (
     TPU_TAG_KEYS,
 )
 from ray.dashboard.modules.reporter.gpu_health_status import (
+    GPU_HEALTH_STATUS_FAILED,
     GPU_HEALTH_STATUSES,
     get_gpu_fatal_xids,
     get_gpu_health_status,
@@ -1843,7 +1844,10 @@ class ReporterAgent(
 
         A GPU has a status if it reported health values or an Xid error.
         Each such GPU gets one Record per status, with the value 1 for its
-        current status and 0 for the others.
+        current status and 0 for the others. A GPU without health values is
+        failed after a recent fatal Xid error, and has no current status
+        otherwise, because nothing shows that it is ok. This is the case of
+        a GPU that fell off the bus and no longer answers queries.
 
         Args:
             gpu_health_by_uuid: The tags that identify each GPU, and the
@@ -1867,6 +1871,8 @@ class ReporterAgent(
             current_status = get_gpu_health_status(
                 gpu_health, xid_events, now_s, fatal_xids=self._gpu_fatal_xids
             )
+            if not gpu_health and current_status != GPU_HEALTH_STATUS_FAILED:
+                current_status = None
             for status in GPU_HEALTH_STATUSES:
                 records.append(
                     Record(
