@@ -422,11 +422,14 @@ def test_wait_errors_back_off_and_recover(fake_nvml, watcher, monkeypatch):
 
 
 def test_gpu_provider_cycles_do_not_end_the_watchers_session(fake_nvml, watcher):
-    """The GPU provider initializes NVML and shuts it down around every
+    """Test that the provider's per-cycle NVML shutdown keeps the watcher running.
+
+    The GPU provider initializes NVML and shuts it down around every
     collection cycle. NVML counts initializations and shuts down only when
     the count returns to zero, so the watcher's own initialization keeps the
     session of its event set open. This holds as long as the provider never
-    shuts down more often than it initializes."""
+    shuts down more often than it initializes.
+    """
     assert watcher.start()
     provider = NvidiaGpuProvider()
     # The availability check is another initialization and shutdown.
