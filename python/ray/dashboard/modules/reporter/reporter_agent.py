@@ -707,6 +707,9 @@ class ReporterAgent(
             Tuple[Tuple[str, str], ...], Dict[str, str]
         ] = {}
         self._gpu_fatal_xids = get_gpu_fatal_xids()
+        # The tags of the GPUs that the last report recorded a health status
+        # for, by the UUID of the GPU.
+        self._latest_gpu_health_status_tags: Dict[str, Dict[str, str]] = {}
         self._latest_npu_worker_proc_names = set()
         self._network_stats_hist = [(0, (0.0, 0.0))]  # time, (sent, recv)
         self._disk_io_stats_hist = [
@@ -1849,6 +1852,11 @@ class ReporterAgent(
         otherwise, because nothing shows that it is ok. This is the case of
         a GPU that fell off the bus and no longer answers queries.
 
+        A GPU that the last report recorded a status for and that this one
+        has neither health values nor Xid errors of gets 0 for every status.
+        Without that, a GPU that stops answering queries would keep the
+        status it had last, which is usually ok.
+
         Args:
             gpu_health_by_uuid: The tags that identify each GPU, and the
                 health values that it reported if any, by the UUID of the GPU.
@@ -1860,6 +1868,7 @@ class ReporterAgent(
         gauge = METRICS_GAUGES["node_gpu_health_status"]
         now_s = time.time()
         records = []
+        gpu_health_status_tags = {}
         for gpu_uuid, (gpu_tags, gpu_health) in gpu_health_by_uuid.items():
             xid_events = [
                 xid_event
@@ -1868,6 +1877,7 @@ class ReporterAgent(
             ]
             if not gpu_health and not xid_events:
                 continue
+            gpu_health_status_tags[gpu_uuid] = gpu_tags
             current_status = get_gpu_health_status(
                 gpu_health, xid_events, now_s, fatal_xids=self._gpu_fatal_xids
             )
@@ -1881,6 +1891,15 @@ class ReporterAgent(
                         tags={**gpu_tags, "Status": status},
                     )
                 )
+        for gpu_uuid, gpu_tags in self._latest_gpu_health_status_tags.items():
+            if gpu_uuid not in gpu_health_status_tags:
+                for status in GPU_HEALTH_STATUSES:
+                    records.append(
+                        Record(
+                            gauge=gauge, value=0, tags={**gpu_tags, "Status": status}
+                        )
+                    )
+        self._latest_gpu_health_status_tags = gpu_health_status_tags
         return records
 
     def _generate_reseted_gpu_stats_record(self, component_name: str) -> List[Record]:

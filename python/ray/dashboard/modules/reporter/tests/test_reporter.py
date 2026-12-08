@@ -1270,6 +1270,27 @@ def test_report_stats_gpu_health_status_follows_the_health_values(tmp_path):
     assert _gpu_health_statuses(agent, stats) == {"0": "ok"}
 
 
+def test_report_stats_gpu_health_status_resets_for_a_missing_gpu(tmp_path):
+    """Test that a GPU that stops reporting doesn't keep its last status."""
+    agent = _make_reporter_agent(tmp_path)
+    stats = copy.deepcopy(STATS_TEMPLATE)
+
+    stats["gpus"] = [
+        _make_gpu_stats(0, {"ecc_uncorrected_volatile": 0}),
+        _make_gpu_stats(1, {"ecc_uncorrected_volatile": 0}),
+    ]
+    assert _gpu_health_statuses(agent, stats) == {"0": "ok", "1": "ok"}
+
+    # GPU 1 no longer answers queries, and no Xid error was seen for it.
+    stats["gpus"] = [_make_gpu_stats(0, {"ecc_uncorrected_volatile": 0})]
+    assert _gpu_health_statuses(agent, stats) == {"0": "ok", "1": None}
+    # The reset is recorded once.
+    assert _gpu_health_statuses(agent, stats) == {"0": "ok"}
+
+    stats["gpus"].append(_make_gpu_stats(1, {"ecc_uncorrected_volatile": 0}))
+    assert _gpu_health_statuses(agent, stats) == {"0": "ok", "1": "ok"}
+
+
 def test_report_stats_gpu_health_status_with_configured_fatal_xids(
     tmp_path, monkeypatch
 ):
