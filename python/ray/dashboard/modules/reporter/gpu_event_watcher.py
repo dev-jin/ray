@@ -71,13 +71,17 @@ class NvidiaXidWatcher:
             of devices whose name matches one of these patterns.
         wait_timeout_ms: How long one wait for an event lasts, which is also
             how long the watcher can take to notice that it should stop.
+        node_ip: The IP address of this node, which the warning about an
+            Xid error names.
     """
 
     def __init__(
         self,
         skip_device_name_patterns: Sequence[Pattern[str]] = (),
         wait_timeout_ms: int = _WAIT_TIMEOUT_MS,
+        node_ip: Optional[str] = None,
     ):
+        self._node_ip = node_ip
         self._skip_device_name_patterns = skip_device_name_patterns
         self._wait_timeout_ms = wait_timeout_ms
         self._pynvml = None
@@ -252,7 +256,8 @@ class NvidiaXidWatcher:
 
         if now - self._last_warning_ts.get(key, 0.0) >= _WARNING_INTERVAL_S:
             self._last_warning_ts[key] = now
-            logger.warning(f"GPU {index} ({name}, {uuid}) reported Xid {xid}")
+            node = f" on node {self._node_ip}" if self._node_ip else ""
+            logger.warning(f"GPU {index} ({name}, {uuid}){node} reported Xid {xid}")
 
     def _find_device_by_uuid(
         self, device_handle: Any

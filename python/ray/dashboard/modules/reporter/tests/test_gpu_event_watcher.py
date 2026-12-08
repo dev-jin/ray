@@ -1,6 +1,7 @@
 """Unit tests for the watcher that collects the Xid errors of NVIDIA GPUs."""
 
 import ctypes
+import logging
 import queue
 import sys
 import time
@@ -202,6 +203,7 @@ def watcher(fake_nvml):
     watcher = NvidiaXidWatcher(
         skip_device_name_patterns=_UNSAFE_PROCESS_UTIL_NAME_PATTERNS,
         wait_timeout_ms=WAIT_TIMEOUT_MS,
+        node_ip="10.0.0.7",
     )
     yield watcher
     watcher.stop()
@@ -251,6 +253,27 @@ def test_events_are_counted_per_gpu_and_xid(fake_nvml, watcher):
     assert recent_events[1]["timestamp_s"] == pytest.approx(
         max(c["last_timestamp_s"] for c in watcher.get_event_counts() if c["xid"] == 79)
     )
+
+
+def test_one_warning_per_gpu_and_xid_names_the_node(fake_nvml, watcher, caplog):
+    assert watcher.start()
+
+    with caplog.at_level(logging.WARNING, logger=gpu_event_watcher.__name__):
+        fake_nvml.queue_xid(0, 48)
+        fake_nvml.queue_xid(0, 48)
+        fake_nvml.queue_xid(1, 48)
+        wait_for_condition(lambda: event_counts(watcher) == {(0, 48): 2, (1, 48): 1})
+
+    # The second Xid 48 of GPU 0 comes within the interval of its warning.
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+    ]
+    assert warnings == [
+        "GPU 0 (NVIDIA A100, GPU-0) on node 10.0.0.7 reported Xid 48",
+        "GPU 1 (NVIDIA A100, GPU-1) on node 10.0.0.7 reported Xid 48",
+    ]
 
 
 def test_snapshots_are_copies(fake_nvml, watcher):
