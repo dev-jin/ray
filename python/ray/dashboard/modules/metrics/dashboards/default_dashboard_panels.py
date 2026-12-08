@@ -706,7 +706,7 @@ NODE_HARDWARE_UTILIZATION_PANELS = [
         id=73,
         title="Node GPU Xid Errors",
         description="Xid errors that the NVIDIA driver reported for each GPU since the dashboard agent of the node started. An Xid error is a report of a GPU fault, and its number identifies the kind of fault. Supported on NVIDIA GPUs.",
-        unit="short",
+        unit="errors",
         targets=[
             Target(
                 expr='sum(ray_node_gpu_xid_events{{instance=~"$Instance", RayNodeType=~"$RayNodeType", {global_filters}}}) by (instance, RayNodeType, GpuIndex, GpuDeviceName, Xid)',
@@ -720,7 +720,7 @@ NODE_HARDWARE_UTILIZATION_PANELS = [
         id=74,
         title="Node GPU Uncorrected ECC Errors",
         description="Uncorrected ECC memory errors that each GPU counted. The volatile count restarts when the driver reloads, and the aggregate count covers the lifetime of the GPU. Supported on NVIDIA GPUs with ECC memory.",
-        unit="short",
+        unit="errors",
         targets=[
             Target(
                 expr='sum(ray_node_gpu_ecc_errors{{ErrorType="uncorrected", instance=~"$Instance", RayNodeType=~"$RayNodeType", {global_filters}}}) by (instance, RayNodeType, GpuIndex, GpuDeviceName, Counter)',
