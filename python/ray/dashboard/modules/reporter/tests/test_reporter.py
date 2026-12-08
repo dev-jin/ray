@@ -36,6 +36,7 @@ from ray._private.test_utils import (
     wait_until_server_available,
 )
 from ray.core.generated.metrics_pb2 import Metric
+from ray.dashboard.consts import GPU_XID_TAG_KEYS
 from ray.dashboard.modules.reporter.reporter_agent import (
     METRICS_GAUGES,
     ReporterAgent,
@@ -1120,6 +1121,65 @@ def test_report_stats_gpu_health_resets_cleared_clock_event_reasons(tmp_path):
         ("node_gpu_pcie_replay_count", "0"): 2,
     }
     assert _gpu_health_records(agent, []) == {}
+
+
+def _gpu_xid_records(agent: ReporterAgent, stats: dict) -> dict:
+    """Return the value of each Xid series, by metric name, GPU index and Xid."""
+    values = {}
+    for record in agent._to_records(stats, {}):
+        if record.gauge.name in (
+            "node_gpu_xid_events",
+            "node_gpu_last_xid_timestamp_seconds",
+        ):
+            assert record.tags["GpuDeviceName"] == "NVIDIA A100"
+            assert record.tags["GpuUuid"] == f"GPU-{record.tags['GpuIndex']}"
+            assert record.tags["ip"] == STATS_TEMPLATE["ip"]
+            assert set(record.tags) <= set(GPU_XID_TAG_KEYS)
+            series = (record.gauge.name, record.tags["GpuIndex"], record.tags["Xid"])
+            assert series not in values
+            values[series] = record.value
+    return values
+
+
+def test_report_stats_gpu_xid_events(tmp_path):
+    """Test that Xid errors are reported, also for a GPU that reports no usage."""
+    agent = _make_reporter_agent(tmp_path)
+    stats = copy.deepcopy(STATS_TEMPLATE)
+    # GPU 1 reported Xid errors and no longer answers the queries for its usage.
+    stats["gpus"] = [_make_gpu_stats(0)]
+    stats["gpu_xid_events"] = [
+        {
+            "index": 1,
+            "name": "NVIDIA A100",
+            "uuid": "GPU-1",
+            "xid": xid,
+            "count": count,
+            "last_timestamp_s": last_timestamp_s,
+        }
+        for xid, count, last_timestamp_s in (
+            (79, 1, 1700000100.9),
+            (48, 3, 1700000050.0),
+        )
+    ]
+
+    assert _gpu_xid_records(agent, stats) == {
+        ("node_gpu_xid_events", "1", "79"): 1,
+        ("node_gpu_last_xid_timestamp_seconds", "1", "79"): 1700000100,
+        ("node_gpu_xid_events", "1", "48"): 3,
+        ("node_gpu_last_xid_timestamp_seconds", "1", "48"): 1700000050,
+    }
+
+
+@pytest.mark.parametrize("with_key", [False, True])
+def test_report_stats_without_gpu_xid_events(tmp_path, with_key):
+    """Test that a node without Xid errors has no Xid series."""
+    agent = _make_reporter_agent(tmp_path)
+    stats = copy.deepcopy(STATS_TEMPLATE)
+    stats["gpus"] = [_make_gpu_stats(0)]
+    if with_key:
+        stats["gpu_xid_events"] = []
+
+    assert _gpu_xid_records(agent, stats) == {}
 
 
 def test_get_tpu_usage(tmp_path):

@@ -33,6 +33,8 @@ Ray reads the GPU hardware health metrics, from `ray_node_gpu_ecc_errors` to `ra
 The GPU keeps each count itself, and a count can reset, for example when the driver reloads. Ray therefore exports each count as a gauge that holds the GPU's own cumulative value. A `ray_node_gpu_clock_event_reason` series returns to `0` when its reason clears or its GPU disappears.
 
 Ray refreshes these metrics once every 6 reports, which is every 30 seconds by default. To change the number of reports, set `RAY_DASHBOARD_GPU_HEALTH_POLL_EVERY_N_REPORTS`. To turn the metrics off, set `RAY_DASHBOARD_ENABLE_GPU_HEALTH_METRICS=0`. Set these variables in the environment of the Ray node before `ray start`.
+
+Ray also reports the Xid errors of NVIDIA GPUs, in `ray_node_gpu_xid_events` and `ray_node_gpu_last_xid_timestamp_seconds`. An Xid error is an error report from the NVIDIA driver, and its number identifies the kind of error. See the [NVIDIA Xid documentation](https://docs.nvidia.com/deploy/xid-errors/) for what each number means. NVML delivers an Xid error only to a program that is listening when the error happens, so the dashboard agent of each node listens for them and counts the ones that it sees. The counts start from `0` when the agent starts, and they don't include errors from before that. A series appears with the first error that has its `Xid` number. Ray keeps reporting the Xid errors of a GPU that it can no longer read the other metrics of. To turn the Xid metrics off, set `RAY_DASHBOARD_ENABLE_GPU_XID_WATCHER=0` in the environment of the Ray node before `ray start`.
 :::
 
 (ascend-npu-monitoring)=
@@ -230,6 +232,12 @@ All node-level NPU metrics have the following Ray labels. Prometheus normally ad
 * - `ray_node_gpu_clock_event_reason`
   - `instance`, `GpuDeviceName`, `GpuIndex`, `GpuUuid`, `Reason`
   - `1` while the GPU runs at reduced clocks for `Reason`, and `0` after the reason clears. `Reason` is one of `gpu_idle`, `applications_clocks_setting`, `sw_power_cap`, `hw_slowdown`, `sync_boost`, `sw_thermal_slowdown`, `hw_thermal_slowdown`, `hw_power_brake_slowdown`, and `display_clock_setting`.
+* - `ray_node_gpu_xid_events`
+  - `instance`, `GpuDeviceName`, `GpuIndex`, `GpuUuid`, `Xid`
+  - The number of Xid errors that the NVIDIA driver reported for the GPU since the dashboard agent of the node started. `Xid` is the number of the error.
+* - `ray_node_gpu_last_xid_timestamp_seconds`
+  - `instance`, `GpuDeviceName`, `GpuIndex`, `GpuUuid`, `Xid`
+  - The Unix time of the latest Xid error with this `Xid` number that the NVIDIA driver reported for the GPU.
 * - `ray_tpu_tensorcore_utilization`
   - `instance`, `TpuIndex`, `TpuDeviceName`, `TpuType`, `TpuTopology`
   - The TensorCore utilization percentage per TPU device (0.\.100). Exported on Google Cloud TPU nodes when the GKE TPU device plugin metric server is active. See {ref}`What the KubeRay TPU webhook configures <kuberay-tpu-webhook-config>`.

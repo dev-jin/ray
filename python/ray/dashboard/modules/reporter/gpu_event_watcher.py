@@ -20,6 +20,10 @@ _WAIT_TIMEOUT_MS = 2000
 _MAX_RECENT_EVENTS = 256
 # Log at most one warning per GPU and Xid in this interval.
 _WARNING_INTERVAL_S = 60.0
+# After a wait fails with another error than a timeout, the watcher pauses
+# for this long, and doubles the pause for each further failure in a row, up
+# to the maximum.
+_WAIT_ERROR_BACKOFF_S = 2.0
 _MAX_WAIT_ERROR_BACKOFF_S = 60.0
 
 
@@ -201,7 +205,11 @@ class NvidiaXidWatcher:
                         logger.info(f"Failed to wait for GPU Xid events: {e}")
                     # A wait that fails does so at once, so don't spin.
                     self._stop_requested.wait(
-                        min(2.0**consecutive_errors, _MAX_WAIT_ERROR_BACKOFF_S)
+                        min(
+                            _WAIT_ERROR_BACKOFF_S
+                            * 2 ** min(consecutive_errors - 1, 16),
+                            _MAX_WAIT_ERROR_BACKOFF_S,
+                        )
                     )
                     continue
                 consecutive_errors = 0
@@ -214,6 +222,8 @@ class NvidiaXidWatcher:
 
     def _record_event(self, event: Any) -> None:
         device = self._devices.get(_device_address(event.device))
+        if device is None:
+            device = self._find_device_by_uuid(event.device)
         if device is None:
             logger.debug("Ignoring an Xid event from a GPU that isn't watched")
             return
@@ -243,6 +253,20 @@ class NvidiaXidWatcher:
         if now - self._last_warning_ts.get(key, 0.0) >= _WARNING_INTERVAL_S:
             self._last_warning_ts[key] = now
             logger.warning(f"GPU {index} ({name}, {uuid}) reported Xid {xid}")
+
+    def _find_device_by_uuid(
+        self, device_handle: Any
+    ) -> Optional[Tuple[int, str, str]]:
+        """Find the watched GPU of an event whose handle wasn't seen before."""
+        try:
+            uuid = self._decode(self._pynvml.nvmlDeviceGetUUID(device_handle))
+        except Exception as e:
+            logger.debug(f"Failed to identify the GPU of an Xid event: {e}")
+            return None
+        for device in self._devices.values():
+            if device[2] == uuid:
+                return device
+        return None
 
     def _release(self) -> None:
         """Free the event set and give up the watcher's NVML initialization."""
