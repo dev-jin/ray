@@ -705,11 +705,11 @@ NODE_HARDWARE_UTILIZATION_PANELS = [
     Panel(
         id=73,
         title="Node GPU Xid Errors",
-        description="Xid errors that the NVIDIA driver reported for each GPU since the dashboard agent of the node started. An Xid error is a report of a GPU fault, and its number identifies the kind of fault. Supported on NVIDIA GPUs.",
+        description="The number of Xid errors that the NVIDIA driver reported for each GPU. An Xid error is a report of a GPU fault, and its number identifies the kind of fault. Supported on NVIDIA GPUs.",
         unit="errors",
         targets=[
             Target(
-                expr='sum(ray_node_gpu_xid_events{{instance=~"$Instance", RayNodeType=~"$RayNodeType", {global_filters}}}) by (instance, RayNodeType, GpuIndex, GpuDeviceName, Xid)',
+                expr='sum(ray_node_gpu_xid_events_total{{instance=~"$Instance", RayNodeType=~"$RayNodeType", {global_filters}}}) by (instance, RayNodeType, GpuIndex, GpuDeviceName, Xid)',
                 legend="Xid {{Xid}}: {{instance}} ({{RayNodeType}}), gpu.{{GpuIndex}}, {{GpuDeviceName}}",
             ),
         ],

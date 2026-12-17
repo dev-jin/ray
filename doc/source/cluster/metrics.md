@@ -414,6 +414,6 @@ groups:
 Keep these four points in mind when you write rules for these metrics:
 
 - The Xid numbers in `RayGpuFatalXid` are the ones that set `ray_node_gpu_health_status` to `failed` by default. If you change them with `RAY_DASHBOARD_GPU_FATAL_XIDS`, change the rule too.
-- Ray exports the error counts as gauges that hold the GPU's own counts, so use `delta` on them, not `rate` or `increase`.
-- The Xid counts restart from `0` when the dashboard agent of a node restarts. The timestamp of the latest Xid error doesn't depend on the counts, which is why `RayGpuFatalXid` uses it.
+- Ray exports the ECC, page retirement, row remapping, and PCIe replay counts as gauges that hold the GPU's own counts, so use `delta` on them, not `rate` or `increase`.
+- `ray_node_gpu_xid_events_total` is a counter, so use `increase` or `rate` on it. `RayGpuFatalXid` uses the timestamp of the latest Xid error instead, because the first error of a new series has no earlier sample to increase from.
 - To alert on the summary that Ray computes, use `ray_node_gpu_health_status{Status="failed"} == 1` or `ray_node_gpu_health_status{Status="degraded"} == 1`.
