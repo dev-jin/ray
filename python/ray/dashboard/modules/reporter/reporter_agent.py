@@ -325,12 +325,11 @@ METRICS = {
         GPU_CLOCK_EVENT_REASON_TAG_KEYS,
     ),
     # Xid errors are reports of GPU faults from the NVIDIA driver. The agent
-    # counts the ones that it sees, so the counts start again from zero when
-    # the agent restarts.
-    "node_gpu_xid_events": Gauge(
-        "node_gpu_xid_events",
-        "GPU Xid errors since the dashboard agent started",
-        "count",
+    # counts the ones that it sees, so this is a counter.
+    "node_gpu_xid_events_total": Counter(
+        "node_gpu_xid_events_total",
+        "Number of GPU Xid errors, by Xid number",
+        "",
         GPU_XID_TAG_KEYS,
     ),
     "node_gpu_last_xid_timestamp_seconds": Gauge(
@@ -686,6 +685,9 @@ class ReporterAgent(
         self._latest_gpu_clock_event_reason_series: Dict[
             Tuple[Tuple[str, str], ...], Dict[str, str]
         ] = {}
+        # The number of Xid errors already added to the Xid counter, by GPU
+        # UUID and Xid number.
+        self._reported_gpu_xid_events: Dict[Tuple[str, int], int] = {}
         self._latest_npu_worker_proc_names = set()
         self._network_stats_hist = [(0, (0.0, 0.0))]  # time, (sent, recv)
         self._disk_io_stats_hist = [
@@ -2199,13 +2201,20 @@ class ReporterAgent(
                 "GpuUuid": xid_event["uuid"],
                 "Xid": str(xid_event["xid"]),
             }
-            records_reported.append(
-                Record(
-                    gauge=METRICS["node_gpu_xid_events"],
-                    value=xid_event["count"],
-                    tags=xid_tags,
-                )
+            # The watcher counts since it started, and a counter takes deltas.
+            xid_key = (xid_event["uuid"], xid_event["xid"])
+            new_xid_events = xid_event["count"] - self._reported_gpu_xid_events.get(
+                xid_key, 0
             )
+            self._reported_gpu_xid_events[xid_key] = xid_event["count"]
+            if new_xid_events > 0:
+                records_reported.append(
+                    Record(
+                        gauge=METRICS["node_gpu_xid_events_total"],
+                        value=new_xid_events,
+                        tags=xid_tags,
+                    )
+                )
             records_reported.append(
                 Record(
                     gauge=METRICS["node_gpu_last_xid_timestamp_seconds"],

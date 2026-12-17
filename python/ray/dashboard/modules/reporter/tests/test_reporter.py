@@ -1232,7 +1232,7 @@ def _gpu_xid_records(agent: ReporterAgent, stats: dict) -> dict:
     values = {}
     for record in agent._to_records(stats, {}):
         if record.gauge.name in (
-            "node_gpu_xid_events",
+            "node_gpu_xid_events_total",
             "node_gpu_last_xid_timestamp_seconds",
         ):
             assert record.tags["GpuDeviceName"] == "NVIDIA A100"
@@ -1247,6 +1247,8 @@ def _gpu_xid_records(agent: ReporterAgent, stats: dict) -> dict:
 
 def test_report_stats_gpu_xid_events(tmp_path):
     """Test that Xid errors are reported, also for a GPU that reports no usage."""
+    from ray._private.metrics_agent import Counter
+
     agent = _make_reporter_agent(tmp_path)
     stats = copy.deepcopy(STATS_TEMPLATE)
     # GPU 1 reported Xid errors and no longer answers the queries for its usage.
@@ -1266,10 +1268,21 @@ def test_report_stats_gpu_xid_events(tmp_path):
         )
     ]
 
+    assert isinstance(METRICS["node_gpu_xid_events_total"], Counter)
     assert _gpu_xid_records(agent, stats) == {
-        ("node_gpu_xid_events", "1", "79"): 1,
+        ("node_gpu_xid_events_total", "1", "79"): 1,
         ("node_gpu_last_xid_timestamp_seconds", "1", "79"): 1700000100,
-        ("node_gpu_xid_events", "1", "48"): 3,
+        ("node_gpu_xid_events_total", "1", "48"): 3,
+        ("node_gpu_last_xid_timestamp_seconds", "1", "48"): 1700000050,
+    }
+
+    # The counter takes only the errors since the last report. Xid 79 has two
+    # new errors, and Xid 48 has none.
+    stats["gpu_xid_events"][0]["count"] = 3
+    stats["gpu_xid_events"][0]["last_timestamp_s"] = 1700000200.0
+    assert _gpu_xid_records(agent, stats) == {
+        ("node_gpu_xid_events_total", "1", "79"): 2,
+        ("node_gpu_last_xid_timestamp_seconds", "1", "79"): 1700000200,
         ("node_gpu_last_xid_timestamp_seconds", "1", "48"): 1700000050,
     }
 
